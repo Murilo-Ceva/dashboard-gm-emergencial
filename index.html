@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 
-<html lang="pt-BR"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><title>Dashboard CEVA | GM</title><link href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet"/><script id="gm-perf-core">
+<html lang="pt-BR"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><title>CEVA Control Tower - GM Emergencial</title><link href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet"/><script id="gm-perf-core">
 (function(){
  var cache=new Map(),MAX=250000;
  Object.defineProperty(String.prototype,'gmDeacc',{configurable:true,writable:true,value:function(){
@@ -1305,13 +1305,15 @@ function importWorkbookBuffer(buffer,filename,updatedAt){
 function importStatus(msg,isError){var b=document.querySelector('.csv-updated-badge');if(b){b.textContent=msg;b.classList.toggle('warn',!!isError);return}var sub=$('sub');if(sub){sub.textContent=msg;sub.title=msg}}
 function autoLoadBaseGM(){
  if(window.__GM_MANUAL_IMPORT||window.__GM_BASE_LOADING||window.__GM_BASE_LOADED||!/^https?:$/.test(location.protocol))return;
- window.__GM_BASE_LOADING=true;importStatus('Carregando base_gm.xlsb…',false);
- var url=new URL('base_gm.xlsb',location.href).href;
- fetch(url,{cache:'no-cache'}).then(function(resp){if(!resp.ok)throw new Error('HTTP '+resp.status);try{window.__GM_LASTMOD=resp.headers.get('Last-Modified')}catch(e){}return resp.arrayBuffer()}).then(function(buffer){
+ var filename='PLANILHA DE RASTREIO EMERGENCIAL - MG.xlsx';
+ window.__GM_BASE_LOADING=true;importStatus('Carregando '+filename+'…',false);
+ var url=new URL(encodeURIComponent(filename),location.href).href;
+ fetch(url,{cache:'no-cache'}).then(function(resp){if(!resp.ok)throw new Error('HTTP '+resp.status+' ao buscar '+filename);var lastModified=resp.headers.get('Last-Modified');return resp.arrayBuffer().then(function(buffer){return{buffer:buffer,lastModified:lastModified}})}).then(function(file){
   if(window.__GM_MANUAL_IMPORT)return;
-  var count=importWorkbookBuffer(buffer,'base_gm.xlsb',new Date());window.__GM_BASE_LOADED=true;
-  var sv=window.__GM_WB_SAVED?new Date(window.__GM_WB_SAVED):(window.__GM_LASTMOD?new Date(window.__GM_LASTMOD):new Date());if(isNaN(sv.getTime()))sv=new Date();var svD=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric'}).format(sv),svT=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(sv);importStatus('\u200BAtualizado às '+svD+' '+svT,false);
- }).catch(function(err){console.warn('Não foi possível carregar base_gm.xlsb automaticamente:',err);importStatus('Base binária não encontrada. Use “Importar” para selecionar base_gm.xlsb.',true)}).finally(function(){window.__GM_BASE_LOADING=false});
+  if(typeof window.__GM_IMPORT_PUBLISHED_WORKBOOK!=='function')throw new Error('O importador XLSX não foi inicializado.');
+  var sv=file.lastModified?new Date(file.lastModified):new Date(),count=window.__GM_IMPORT_PUBLISHED_WORKBOOK(file.buffer,filename,sv);window.__GM_BASE_LOADED=true;
+  var svD=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'numeric'}).format(sv),svT=new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(sv);importStatus(filename+' · '+count.toLocaleString('pt-BR')+' NFs únicos · '+svD+' '+svT,false);
+ }).catch(function(err){console.error('Não foi possível carregar a planilha automaticamente:',err);importStatus('Falha ao carregar planilha: '+err.message,true)}).finally(function(){window.__GM_BASE_LOADING=false});
 }
 function boot(){
  hook();rename();var f=$('file');
@@ -2724,7 +2726,7 @@ function installLoad(){
 var overviewQueued=false;
 var transitBaseLoading=false,transitBaseAttempted=false;
 function loadTransitForLoadedBase(){
- if(transitBaseLoading||transitBaseAttempted||window.__GM_MANUAL_IMPORT||!window.__GM_BASE_LOADED||typeof DATA==='undefined'||!DATA.length)return;
+ if(transitBaseLoading||transitBaseAttempted||window.__GM_MANUAL_IMPORT||window.__GM_TRANSIT_SOURCE_UNAVAILABLE||!window.__GM_BASE_LOADED||typeof DATA==='undefined'||!DATA.length)return;
  if(DATA.some(function(row){return Number.isFinite(row.transitHours)}))return;
  if(!window.XLSX||!window.XLSX.read)throw new Error('A biblioteca Excel é necessária para carregar o transit time da base GM.');
  transitBaseLoading=true;transitBaseAttempted=true;
@@ -2799,6 +2801,29 @@ function toDashboardCsv(rows){
  var lines=[outHeaders.map(escCsv).join(';')];byNF.forEach(function(x){lines.push(outHeaders.map(function(h){return escCsv(x[h])}).join(';'))});
  return lines.join('\r\n');
 }
+function importWorkbookBuffer(buffer,filename,updatedAt){
+ if(typeof XLSX==='undefined')throw new Error('Biblioteca XLSX não carregada.');
+ var wb=XLSX.read(buffer,{type:'array',cellDates:false});
+ var sn=wb.SheetNames.find(function(n){return String(n).trim().toUpperCase()==='PLANILHA'})||wb.SheetNames.find(function(n){return String(n).trim().toUpperCase()==='BASE_GM'})||wb.SheetNames[0];
+ if(!sn||!wb.Sheets[sn])throw new Error('Nenhuma aba de dados foi encontrada no arquivo.');
+ var matrix=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:true,blankrows:false}),hi=-1;
+ for(var i=0;i<Math.min(matrix.length,30);i++){
+  var normalized=(matrix[i]||[]).map(function(v){return String(v==null?'':v).replace(/^\uFEFF/,'').trim().toUpperCase()});
+  if(normalized.indexOf('NR_NF')>=0){hi=i;break}
+ }
+ if(hi<0)throw new Error('A coluna NR_NF não foi localizada nas primeiras 30 linhas da aba '+sn+'.');
+ var headers=matrix[hi].map(function(v){return String(v==null?'':v).replace(/^\uFEFF/,'').trim()}),rows=[];
+ for(var r=hi+1;r<matrix.length;r++){
+  var obj={},has=false;
+  for(var c=0;c<headers.length;c++){if(!headers[c])continue;var val=matrix[r][c];obj[headers[c]]=val;if(val!==''&&val!=null)has=true}
+  if(has)rows.push(obj)
+ }
+ var count=new Set(rows.map(function(row){return String(row.NR_NF==null?'':row.NR_NF).trim()}).filter(Boolean)).size;
+ window.__GM_TRANSIT_SOURCE_UNAVAILABLE=true;
+ loadText(toDashboardCsv(rows),{updatedAt:updatedAt||new Date(),source:filename+' • visão por NF',mode:'file'});
+ return count;
+}
+window.__GM_IMPORT_PUBLISHED_WORKBOOK=importWorkbookBuffer;
 function installFileImport(){
  var input=document.getElementById('file');if(!input)return;input.accept='.xlsx,.xls,.csv,.txt';
  function handleFile(e){
@@ -2807,22 +2832,9 @@ function installFileImport(){
   var f=target.files&&target.files[0];if(!f)return;var excel=/\.(xlsx|xls)$/i.test(f.name);
   var rd=new FileReader();rd.onerror=function(){alert('Não foi possível ler o arquivo selecionado.')};
   rd.onload=function(){try{
-   if(excel){if(typeof XLSX==='undefined')throw new Error('Biblioteca XLSX não carregada.');
-    var wb=XLSX.read(rd.result,{type:'array',cellDates:false});
-    var sn=wb.SheetNames.find(function(n){return String(n).trim().toUpperCase()==='PLANILHA'})||wb.SheetNames.find(function(n){return String(n).trim().toUpperCase()==='BASE_GM'})||wb.SheetNames[0];
-    var ws=wb.Sheets[sn], matrix=XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true,blankrows:false});
-    var hi=-1;
-    for(var i=0;i<Math.min(matrix.length,30);i++){
-     var normalized=(matrix[i]||[]).map(function(v){return String(v==null?'':v).replace(/^\uFEFF/,'').trim().toUpperCase()});
-     if(normalized.indexOf('NR_NF')>=0){hi=i;break}
-    }
-    if(hi<0)throw new Error('A coluna NR_NF não foi localizada nas primeiras 30 linhas da aba '+sn+'.');
-    var headers=matrix[hi].map(function(v){return String(v==null?'':v).replace(/^\uFEFF/,'').trim()});
-    var rows=[];
-    for(var r=hi+1;r<matrix.length;r++){
-     var obj={},has=false;for(var c=0;c<headers.length;c++){if(!headers[c])continue;var val=matrix[r][c];obj[headers[c]]=val;if(val!==''&&val!=null)has=true}if(has)rows.push(obj)
-    }
-    loadText(toDashboardCsv(rows),{updatedAt:f.lastModified?new Date(f.lastModified):new Date(),source:f.name+' • visão por NF',mode:'file'});
+   if(excel){
+    if(typeof window.__GM_IMPORT_PUBLISHED_WORKBOOK!=='function')throw new Error('O importador XLSX não foi inicializado.');
+    window.__GM_IMPORT_PUBLISHED_WORKBOOK(rd.result,f.name,f.lastModified?new Date(f.lastModified):new Date());
    }else{loadText(rd.result,{updatedAt:f.lastModified?new Date(f.lastModified):new Date(),source:f.name,mode:'file'})}
   }catch(err){console.error(err);alert('Não foi possível ler '+f.name+': '+err.message)}};
   excel?rd.readAsArrayBuffer(f):rd.readAsText(f,'ISO-8859-1');
